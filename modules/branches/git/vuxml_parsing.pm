@@ -57,6 +57,9 @@ use DBI;
 use Digest::SHA qw(sha256_hex);
 
 use base qw( Class::Observable );
+use Readonly;
+
+Readonly my $MAX_RANGE_WIDTH => 35;
 
 # Class variables
 
@@ -237,7 +240,7 @@ sub print_self
 
         print "references:\n";
         foreach my $i ( $self->references() ) {
-            print "    ", $i->[0], ":", " " x ( 10 - length( $i->[0] ) ),
+            print "    ", $i->[0], ":", " " x ( $MAX_RANGE_WIDTH - length( $i->[0] ) ),
               $i->[1], "\n";
         }
 
@@ -354,7 +357,7 @@ sub update_database
 		$vuxml->DeleteByVID($self->vid());
 	}
 
-        print "Shall we update?\n";
+	print "Shall we update?\n";
 	if ($self->{update_in_place} && !defined $self->cancelled()) {
 		# updates in place are awkward... it gets complex.
 		# let's just delete and then do a full insert
@@ -504,11 +507,21 @@ sub update_database_vuxml_affected
 
         if ( $package->range() ) {
             for my $range ( $package->range() ) {
+                #
+                # based on this:
+                # freshports.dvl=# select max(length(version1)), max(length(version2)) from vuxml_ranges;
+                #  max | max 
+                # -----+-----
+                #   21 |  19
+                # (1 row)
+                #
+                # without that, we get Negative repeat count does nothing at /usr/local/lib/perl5/site_perl/FreshPorts/vuxml_parsing.pm line 507
+                # look for a similar '25 - length' around line 735.
                 print $range->[0], ": ", $range->[1],
-                  " " x ( 10 - length $range->[1] );
+                  " " x ( $MAX_RANGE_WIDTH - length $range->[1] );
                 if ( $range->[2] ) {
 	                print $range->[2], ": ", $range->[3], "\n";
-				}
+		}
                 $vuxml_affected_ranges->{vuxml_affected_id} = $vuxml_affected_id;
                 $vuxml_affected_ranges->{operator1}         = $range->[0];
                 $vuxml_affected_ranges->{version1}          = $range->[1];
@@ -539,7 +552,7 @@ sub update_database_vuxml_references
     my $vuxml_references = FreshPorts::vuxml_references->new( $self->{db_handle} );
 
     foreach my $i ( $self->references() ) {
-        print "    ", $i->[0], ":", " " x ( 10 - length( $i->[0] ) ),
+        print "    ", $i->[0], ":", " " x ( $MAX_RANGE_WIDTH - length( $i->[0] ) ),
           $i->[1], "\n";
         $vuxml_references->{vuxml_id}  = $vuxml_id;
         $vuxml_references->{type}      = $i->[0];
@@ -722,11 +735,21 @@ sub references_shift
         if ( $self->range() ) {
             for my $range ( $self->range() ) {
                 print " " x 15;
+                #
+                # based on this:
+                # freshports.dvl=# select max(length(version1)), max(length(version2)) from vuxml_ranges;
+                #  max | max 
+                # -----+-----
+                #   21 |  19
+                # (1 row)
+                #
+                # without that, we get Negative repeat count does nothing at /usr/local/lib/perl5/site_perl/FreshPorts/vuxml_parsing.pm line 507
+                # look for a similar '25 - length' around line 516.
                 print $range->[0], ": ", $range->[1],
-                  " " x ( 10 - length $range->[1] );
+                  " " x ( $MAX_RANGE_WIDTH - length $range->[1] );
                 if ( $range->[2] ) {
 	                print $range->[2], ": ", $range->[3], "\n";
-				}
+                }
             }
         }
 

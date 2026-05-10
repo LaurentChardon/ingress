@@ -1,4 +1,4 @@
-#!/usr/local/bin/perl -w
+#!/usr/local/bin/perl
 # 
 # $Id: xml_munge.pm,v 1.18 2012-10-23 16:31:04 dan Exp $
 #
@@ -42,7 +42,6 @@ use FreshPorts::commit_log_element;
 use FreshPorts::db_utils;
 use FreshPorts::database;
 use FreshPorts::utilities;
-use FreshPorts::cache;
 use FreshPorts::committer_opt_in;
 use FreshPorts::non_ports;
 use FreshPorts::messages;
@@ -85,8 +84,8 @@ my %Updates;
 my $self;	# for use by functions that cannot get this value (i.e. handler_*)
 
 sub new {
-	my $this     = {};
-	my $class    = shift;
+	my $this  = {};
+	my $class = shift;
 
 	$this->{dbh} = shift;
 
@@ -298,18 +297,18 @@ sub handle_os_end {
 	#       954144 | /ports/branches/2019Q3/Mk/Scripts/do-depends.sh
 	#       956066 | /ports/branches/2019Q3/Mk/Uses
 	# (5 rows)
-    # freshports.dev=#
-    #
-    #
-    # So we have the following values:
-    #
-    # $Updates{branch_git}           - value supplied in XML
-    # $Updates{branch_database_name} - for use in system_branch.branch_name
-    # $Updates{branch_for_files}     - for use in filenames
-    #
+	# freshports.dev=#
+	#
+	#
+	# So we have the following values:
+	#
+	# $Updates{branch_git}           - value supplied in XML
+	# $Updates{branch_database_name} - for use in system_branch.branch_name
+	# $Updates{branch_for_files}     - for use in filenames
+	#
 
-    # this converts main to head, and leaves everything else unchanged
-    #
+	# this converts main to head, and leaves everything else unchanged
+	#
 	$Updates{branch_for_files} = ConvertGitBranchNameToFreshPortsName($Updates{branch_git});
 	
 	print "after converting '\$Updates{branch_git}' we have '$Updates{branch_for_files}'\n";
@@ -378,7 +377,7 @@ sub handle_update_end {
 		# XXX - I am quite sure we don't have to do any fetching any more
 		if ($fetch_before_refresh) {
 			print "oh, the script goes to fetch...\n";
-			$FetchOK = FreshPorts::VerifyPort::ScrollToThatCommit($Updates{repository}, $Updates{branch_git}, $Updates{revision}, $self->{dbh});
+			$FetchOK = FreshPorts::VerifyPort::ScrollToThatCommit($Updates{repository}, $Updates{branch_git}, $Updates{revision});
 			if ($FetchOK) {
 				$self->notify_observers($FreshPorts::Messages::FilesFetched);
 				# we should also refresh our list of categories.
@@ -424,17 +423,6 @@ sub handle_update_end {
 				$self->notify_observers($FreshPorts::Messages::PortsRefreshed, (message_id => $Updates{commit_hash}, CommitLogPorts => \%CommitLogPorts) );
 
 			}
-		}
-
-		if (scalar(keys %CommitLogPorts)) {
-			print "adding that commit date to the daily summary refresh list\n";
-
-			my $commit_date = sprintf "%04u-%02u-%02u", $Updates{dateyear}, $Updates{datemonth}, $Updates{dateday};
-
-			FreshPorts::Cache::DailySummaryDateAdd($commit_date, $self->{dbh})
-		} else {
-			print "that was not a port, so not adding to daily summary refresh list\n";
-			FreshPorts::NonPorts::RecordPortsTreeButNonPortCommits(commit_log_id(), \@Files, $self->{dbh})
 		}
 	}
 
@@ -495,10 +483,12 @@ sub handle_update_end {
 	undef $Updates{commit_hash};
 	undef $Updates{commit_hash_short};
 	undef $Updates{repo};
-
+	
 	if ($ErrorFound) {
 		Set_Rollback_Needed();
 	}
+
+	undef $dbh;
 }
 
 sub handle_updates_end {
@@ -751,7 +741,7 @@ sub handle_file_end {
 	# the ElementRevision entry must always exist, regardless
 	# of what we are doing.  If we are deleting an item, it may
 	# have not yet been added.  This may be because of mail
-	# messages being recieved out of order or because of items
+	# messages being received out of order or because of items
 	# not on file because their creation pre-dates this database.
 	#
 	if (ElementRevisionExists($element_id, $revisionname, $self->{dbh})) {
@@ -818,6 +808,8 @@ sub ElementRevisionExists($;$;$) {
 	}
 	@row = $sth->fetchrow_array();   
 	$sth->finish();
+	
+	undef $dbh;
 
 	return $row[0];
 }
@@ -846,6 +838,8 @@ sub ElementRevisionInsert($;$;$) {
 
 		$sth->finish();
 	}
+
+	undef $dbh;
 }
 
 sub handle_message_end {
@@ -897,8 +891,16 @@ sub handle_message_end {
 		$commit_log_id = SaveUpdateToDB();
 	}
 
+	# Let's found avoid: DBI::db=HASH(0x348838f41618)->disconnect invalidates 1 active statement handle (either destroy statement handles or
+	# call finish on them before disconnecting) at /usr/local/lib/perl5/site_perl/FreshPorts/xml_munge_git.pm line 902.
+	# if no commit log id is returned.
+	$sth->finish();
+
 	if (!defined(commit_log_id())) {
 		print "no commit id returned.  we'll just exit now shall we?\n";
+		# We are exiting here, let's destroy this and avoid:
+		# DBI dr handle 0x340f309447c8 cleared whilst still active during global destruction
+		$self->{dbh}->disconnect();		
 		exit 0;
 	}
 }
@@ -969,20 +971,21 @@ sub SaveUpdateToDB {
 			if (!$sth->execute) {
 				FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql $self->{dbh}->err", 1);
 			}
+			$sth->finish();
 		} else {
 			my $nullvalue;
 			return $nullvalue;
 		}
 	}
 
-	$message_date       = sprintf "%04u/%02u/%02u %02u:%02u:%02u %s", 
-							$Updates{dateyear}, $Updates{datemonth},  $Updates{dateday}, 
-							$Updates{timehour}, $Updates{timeminute}, $Updates{timesecond}, 
-							$Updates{timezone};
+	$message_date = sprintf "%04u/%02u/%02u %02u:%02u:%02u %s", 
+		$Updates{dateyear}, $Updates{datemonth},  $Updates{dateday}, 
+		$Updates{timehour}, $Updates{timeminute}, $Updates{timesecond}, 
+		$Updates{timezone};
 
 	my $message_subject = $Updates{MessageSubject};
 
-	my $date_added      = "now()";
+	my $date_added = "now()";
 	if (defined($Updates{DateAdded})) {
 		$date_added = $Updates{DateAdded};
 	}
@@ -992,9 +995,9 @@ sub SaveUpdateToDB {
 							$Updates{timehour}, $Updates{timeminute}, $Updates{timesecond}, 
 							$Updates{timezone};
 
-	my $committer       = $Updates{committer};
-	my $description     = $Updates{log};
-	my $revision        = $Updates{revision};
+	my $committer   = $Updates{committer};
+	my $description = $Updates{log};
+	my $revision    = $Updates{revision};
 
 	# declare, assign, and never use. Trying to avoid this error by delcaring it:
 	# Name "FreshPorts::XML_Munge_git::rest" used only once: possible typo at xml_munge_git.pm line 990.
@@ -1005,21 +1008,21 @@ sub SaveUpdateToDB {
 	# the rest, we discard, ignore, and toss away.  So sad.
 	($committer, $rest) = split /\s+\W+\s*/, $committer, 2;
 
-	$commit_log->{message_id}	= $message_id;
-	$commit_log->{message_date}	= $message_date;
-	$commit_log->{message_subject}	= $message_subject;
-	$commit_log->{date_added}	= $date_added;
-	$commit_log->{commit_date}	= $commit_date;
-	$commit_log->{committer}	= $committer;
-	$commit_log->{committer_name}	= $Updates{committerName};
-	$commit_log->{committer_email}	= $Updates{committerEmail};
-	$commit_log->{author_name}	= $Updates{authorName};
-	$commit_log->{author_email}	= $Updates{authorEmail};
-	$commit_log->{description}	= $description;
-	$commit_log->{system_id}	= $SystemID;
-	$commit_log->{commit_hash_short}= $Updates{commit_hash_short};
-	$commit_log->{repo}	 	= ConvertRepoLabelToGitRepoName($Updates{repository});
-	$commit_log->{revision} 	= $revision;
+	$commit_log->{message_id}        = $message_id;
+	$commit_log->{message_date}      = $message_date;
+	$commit_log->{message_subject}   = $message_subject;
+	$commit_log->{date_added}        = $date_added;
+	$commit_log->{commit_date}       = $commit_date;
+	$commit_log->{committer}         = $committer;
+	$commit_log->{committer_name}    = $Updates{committerName};
+	$commit_log->{committer_email}   = $Updates{committerEmail};
+	$commit_log->{author_name}       = $Updates{authorName};
+	$commit_log->{author_email}      = $Updates{authorEmail};
+	$commit_log->{description}       = $description;
+	$commit_log->{system_id}         = $SystemID;
+	$commit_log->{commit_hash_short} = $Updates{commit_hash_short};
+	$commit_log->{repo}	             = ConvertRepoLabelToGitRepoName($Updates{repository});
+	$commit_log->{revision}          = $revision;
 
 	#
 	# MessageEncodingLosses is new.
@@ -1066,6 +1069,8 @@ sub GetExistingMessageID($;$) {
 	@row = $sth->fetchrow_array();
    
 	$sth->finish();
+
+	undef $dbh;
    
 	return $row[0];
 }
@@ -1101,6 +1106,8 @@ sub SystemBranchIDGetOrCreate($;$;$) {
 	}
 
 	@row = $sth->fetchrow_array();
+	
+	$sth->finish();
 
 	$SystemBranchID = $row[0];
 	if (!defined($SystemBranchID)) {
@@ -1114,9 +1121,10 @@ sub SystemBranchIDGetOrCreate($;$;$) {
 		if (!$sth->execute) {
 			FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql", 1);
 		}
+		$sth->finish();
 	}
 
-	$sth->finish();
+	undef $dbh;
 
 	return $SystemBranchID;
 }
@@ -1143,14 +1151,16 @@ sub SystemIDGet($;$) {
 
 	$sth->finish();
 
+	undef $dbh;
+
 	return $row[0];
 }
 
 sub SystemBranchElementInsert($;$;$;$) {
-	my $SystemBranchID	= shift;
-	my $ElementID		= shift;
-	my $RevisionName	= shift;
-	my $dbh				= shift;
+	my $SystemBranchID = shift;
+	my $ElementID      = shift;
+	my $RevisionName   = shift;
+	my $dbh            = shift;
 
 	my $sth;
 	my $sql;
@@ -1168,6 +1178,8 @@ sub SystemBranchElementInsert($;$;$;$) {
 
 		$sth->finish();
 	}
+
+	undef $dbh;
 }
 
 sub id {
@@ -1197,5 +1209,6 @@ sub commit_log_id {
 sub Set_Rollback_Needed() {
 	$_RollbackNeeded = 1;
 }
+
 
 1;

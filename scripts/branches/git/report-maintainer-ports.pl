@@ -36,8 +36,8 @@ $Text::Wrap::columns = 82;
 
 sub SendListOfCommitsToMaintainers($;$) {
 
-	my $To            = shift;
-	my $BodyIn        = shift;
+	my $To      = shift;
+	my $BodyIn  = shift;
 
 	my $From    = 'FreshPorts Watch Daemon <FreshPorts-Watch@FreshPorts.org>';
 	my $Subject = "FreshPorts Notification: Ports you maintain";
@@ -217,6 +217,8 @@ order by user_id, category, port, commit_date";
 		print "To   = $To\n";
 		SendListOfCommitsToMaintainers($To, $Body);
 	}
+
+	$sth->finish();
 }
 
 sub AddToLogs($;$;$;$;$;$) {
@@ -243,6 +245,7 @@ sub AddToLogs($;$;$;$;$;$) {
 	$sth = $dbh->prepare($sql);
 	$sth->execute ||
            die "Could not execute SQL $sql ... maybe invalid?";
+        $sth->finish();
 }
 
 #

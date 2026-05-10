@@ -130,7 +130,11 @@ sub save {
 	if (!$sth) {
 		FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql ... maybe invalid? " . $dbh->errstr, 1);
 	}
+# No, that's a do, we don't finish on a do. It returns true/false 
+#	$sth->finish();
 
+	undef $dbh;
+	
 	# after saving, return the ID
 	return $this->{id};
 }
@@ -163,6 +167,8 @@ sub FetchByID {
 	if ($row) {
 		$this->_GetValuesFromRow($row);
 	}
+
+	undef $dbh;
 
 	return $this->{id};
 }

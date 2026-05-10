@@ -24,7 +24,7 @@ sub new {
 	my $this  = {};
 	my $class = shift;
 
-	$this->{dbh}	= shift;
+	$this->{dbh} = shift;
 
 	bless $this;
 
@@ -52,7 +52,8 @@ sub RemovePortFromCache($;$;$) {
 	if (!$sth->execute) {
 		FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql ... maybe invalid? ". $this->{dbh}->errstr, 1);
 	}
-	
+
+	$sth->finish();
 }
 
 sub RemoveFileFromCache($;$) {
@@ -121,8 +122,8 @@ sub RemoveFilesFromCache($) {
 	# remove each one from the cache
 	#
 
-	my $FilesRef	= shift;
-	my %Files		= %{$FilesRef};
+	my $FilesRef = shift;
+	my %Files    = %{$FilesRef};
 
 	my $error;
 	my $ErrorFound = 0;
@@ -144,17 +145,22 @@ sub RemoveFilesFromCache($) {
 			if (!$sth->execute) {
 				FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql ... maybe invalid? ". $this->{dbh}->errstr, 1);
 			}
+			$sth->finish();
 		}
 		# after populating the cache_clearing_files table, we notify.
-        $sth = $this->{dbh}->prepare("notify file_updated");
-        $sth->execute ||
-            die "Could not execute SQL $sql ... maybe invalid?";
+		$sth = $this->{dbh}->prepare("notify file_updated");
+		$sth->execute ||
+			die "Could not execute SQL $sql ... maybe invalid?";
 
+		# although testing did not show this one was needed: avoiding DBI db handle 0x26630a140570 has 1 uncleared child handles during global destruction
+		$sth->finish();
 		print "\n# # # # Finished: Removing files from the cache # # # #\n\n";
+		$sth->finish();
+
 	} else {
 		print "This commit had no files that need to be removed from the cache\n";
 	}
-
+	
 	return $ErrorFound;
 }
 

@@ -30,8 +30,11 @@ sub SendNotice($;$;$) {
 
    my $Body = "The following users were added ($FreshPorts::Config::FreshPortsURL) in this period:
 
-$msgbody --
+$msgbody
 
+-- 
+
+The FreshPorts Daemon
 ";
 
    FreshPorts::email::SendMail($From, $To, $CC, $Subject, $Body, \%ExtraHeaders);
@@ -78,6 +81,7 @@ if (($#ARGV+1) == 2) {
       SendNotice($StartDate, $EndDate, $msgbody);
    }
 
+   $sth->finish();
    $dbh->disconnect();
 } else {
    print "please specify a start date and an end date\n";
